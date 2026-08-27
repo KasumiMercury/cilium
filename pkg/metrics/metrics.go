@@ -947,8 +947,8 @@ func NewLegacyMetrics() *LegacyMetrics {
 			Subsystem:  SubsystemDatapath,
 			Name:       "conntrack_gc_entries",
 			Help: "The number of alive and deleted conntrack entries at the end " +
-				"of a garbage collector run labeled by datapath family.",
-		}, []string{LabelDatapathFamily, LabelProtocol, LabelStatus}),
+				"of a garbage collector run labeled by datapath family, map name, protocol, status, and type.",
+		}, []string{LabelDatapathFamily, LabelMapName, LabelProtocol, LabelStatus, LabelType}),
 
 		NatGCSize: metric.NewGaugeVec(metric.GaugeOpts{
 			ConfigName: Namespace + "_" + SubsystemDatapath + "_nat_gc_entries",

@@ -230,8 +230,8 @@ func TestPrivilegedCtGcIcmp(t *testing.T) {
 	stats := ctMap.doGCForFamily(filter, next, nil, false)
 	complete(nil)
 	require.NotEqual(t, stats.Finished, stats.Started)
-	require.Equal(t, uint32(0), stats.aliveEntries)
-	require.Equal(t, uint32(1), stats.deleted)
+	require.Equal(t, uint32(0), stats.alive.total())
+	require.Equal(t, uint32(1), stats.deleted.total())
 
 	buf = make(map[string][]string)
 	err = natMap.Map.Dump(buf)
@@ -345,8 +345,8 @@ func TestPrivilegedCtGcTcp(t *testing.T) {
 	stats := ctMap.doGCForFamily(filter, next, nil, false)
 	complete(nil)
 	require.NotEqual(t, stats.Finished, stats.Started)
-	require.Equal(t, uint32(0), stats.aliveEntries)
-	require.Equal(t, uint32(1), stats.deleted)
+	require.Equal(t, uint32(0), stats.alive.total())
+	require.Equal(t, uint32(1), stats.deleted.total())
 
 	buf = make(map[string][]string)
 	err = natMap.Map.Dump(buf)
@@ -439,8 +439,8 @@ func TestPrivilegedCtGcDsr(t *testing.T) {
 	mcast.Observe(context.Background(), NatMapNext4, func(err error) {})
 	stats := ctMap.doGCForFamily(filter, next, nil, false)
 	complete(nil)
-	require.Equal(t, uint32(0), stats.aliveEntries)
-	require.Equal(t, uint32(1), stats.deleted)
+	require.Equal(t, uint32(0), stats.alive.total())
+	require.Equal(t, uint32(1), stats.deleted.total())
 
 	buf = make(map[string][]string)
 	err = natMap.Map.Dump(buf)
@@ -908,8 +908,8 @@ func TestPrivilegedCtNetworkID(t *testing.T) {
 	}, func(err error) {})
 	stats := ctMap.doGCForFamily(filter, next, nil, false)
 	complete(nil)
-	require.Equal(t, uint32(1), stats.aliveEntries)
-	require.Equal(t, uint32(2), stats.deleted)
+	require.Equal(t, uint32(1), stats.alive.total())
+	require.Equal(t, uint32(2), stats.deleted.total())
 	require.Equal(t, 2, callBacks)
 
 	buf = make(map[string][]string)
