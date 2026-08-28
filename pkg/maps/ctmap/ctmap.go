@@ -72,6 +72,10 @@ const (
 	metricsAlive   = "alive"
 	metricsDeleted = "deleted"
 
+	metricsTypeIngress = "ingress"
+	metricsTypeEgress  = "egress"
+	metricsTypeService = "service"
+
 	metricsIngress = "ingress"
 	metricsEgress  = "egress"
 )
@@ -539,11 +543,22 @@ func (m *Map) cleanup(filter GCFilter, natMap *nat.Map, stats *gcStats, next fun
 					)
 				}
 			} else {
-				stats.deleted++
+				countEntry(stats.deleted.get(tupleKey.GetNextHeader()), ctKey.GetFlags())
 			}
 		default:
-			stats.aliveEntries++
+			countEntry(stats.alive.get(tupleKey.GetNextHeader()), ctKey.GetFlags())
 		}
+	}
+}
+
+func countEntry(entries *gcEntryType, flags uint8) {
+	switch {
+	case flags&TUPLE_F_SERVICE != 0:
+		entries.service++
+	case flags&TUPLE_F_IN == 0:
+		entries.egress++
+	default:
+		entries.ingress++
 	}
 }
 
@@ -569,7 +584,7 @@ func (f GCFilter) doFiltering(srcIP, dstIP NetAddr, srcPort, dstPort uint16, nex
 
 func (m *Map) doGC(filter GCFilter, next4, next6 func(GCEvent)) (int, error) {
 	stats := m.doGCForFamily(filter, next4, next6, m.mapType.isIPv6())
-	return int(stats.deleted), stats.dumpError
+	return int(stats.deleted.total()), stats.dumpError
 }
 
 // GC runs garbage collection for map m with name mapType with the given filter.

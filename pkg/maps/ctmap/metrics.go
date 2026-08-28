@@ -11,6 +11,7 @@ import (
 	"github.com/cilium/cilium/pkg/logging/logfields"
 	"github.com/cilium/cilium/pkg/maps/nat"
 	"github.com/cilium/cilium/pkg/metrics"
+	"github.com/cilium/cilium/pkg/u8proto"
 )
 
 type gcStats struct {
@@ -18,11 +19,11 @@ type gcStats struct {
 
 	*bpf.DumpStats
 
-	// aliveEntries is the number of scanned entries that are still alive.
-	aliveEntries uint32
+	// alive is the number of scanned entries that are still alive.
+	alive gcEntryTypes
 
 	// deleted is the number of keys deleted
-	deleted uint32
+	deleted gcEntryTypes
 
 	// entries that where marked for deletion but skipped (i.e. due to
 	// LRU evictions, etc).
@@ -31,11 +32,43 @@ type gcStats struct {
 	// family is the address family
 	family gcFamily
 
+	// mapName is the name of the map
+	mapName string
+
 	// proto is the L4 protocol
 	proto gcProtocol
 
 	// dumpError records any error that occurred during the dump.
 	dumpError error
+}
+
+type gcEntryType struct {
+	ingress uint32
+	egress  uint32
+	service uint32
+}
+
+func (g gcEntryType) total() uint32 {
+	return g.ingress + g.egress + g.service
+}
+
+type gcEntryTypes map[u8proto.U8proto]*gcEntryType
+
+func (g gcEntryTypes) get(proto u8proto.U8proto) *gcEntryType {
+	e, ok := g[proto]
+	if !ok {
+		e = &gcEntryType{}
+		g[proto] = e
+	}
+	return e
+}
+
+func (g gcEntryTypes) total() uint32 {
+	var total uint32
+	for _, e := range g {
+		total += e.total()
+	}
+	return total
 }
 
 type gcFamily int
@@ -77,6 +110,9 @@ func (g gcProtocol) String() string {
 func statStartGc(m *Map) gcStats {
 	result := gcStats{
 		logger:    m.Logger,
+		alive:     gcEntryTypes{},
+		deleted:   gcEntryTypes{},
+		mapName:   m.Name(),
 		DumpStats: bpf.NewDumpStats(&m.Map),
 	}
 	if m.mapType.isIPv6() {
@@ -89,8 +125,49 @@ func statStartGc(m *Map) gcStats {
 	} else {
 		result.proto = gcProtocolAny
 	}
+
+	for _, p := range u8proto.ProtoIDs {
+		if (p == u8proto.TCP) != (result.proto == gcProtocolTCP) {
+			continue
+		}
+
+		if (result.family != gcFamilyIPv4) && (p == u8proto.ICMP || p == u8proto.IGMP) {
+			continue
+		}
+
+		if (result.family != gcFamilyIPv6) && (p == u8proto.ICMPv6) {
+			continue
+		}
+
+		result.alive.get(p)
+		result.deleted.get(p)
+	}
+
 	result.DumpStats.Start()
 	return result
+}
+
+func (s *gcStats) protocols() []u8proto.U8proto {
+	protos := make([]u8proto.U8proto, 0, len(s.alive))
+	for proto := range s.alive {
+		protos = append(protos, proto)
+	}
+	for proto := range s.deleted {
+		if _, ok := s.alive[proto]; !ok {
+			protos = append(protos, proto)
+		}
+	}
+	return protos
+}
+
+func setConntrackGCSize(family string, mapName string, proto u8proto.U8proto, status string, entries *gcEntryType) {
+	if entries == nil {
+		entries = &gcEntryType{}
+	}
+	protocol := proto.String()
+	metrics.ConntrackGCSize.WithLabelValues(family, mapName, protocol, status, metricsTypeIngress).Set(float64(entries.ingress))
+	metrics.ConntrackGCSize.WithLabelValues(family, mapName, protocol, status, metricsTypeEgress).Set(float64(entries.egress))
+	metrics.ConntrackGCSize.WithLabelValues(family, mapName, protocol, status, metricsTypeService).Set(float64(entries.service))
 }
 
 func (s *gcStats) finish() {
@@ -108,8 +185,10 @@ func (s *gcStats) finish() {
 	var status string
 	if s.Completed {
 		status = "completed"
-		metrics.ConntrackGCSize.WithLabelValues(family, proto, metricsAlive).Set(float64(s.aliveEntries))
-		metrics.ConntrackGCSize.WithLabelValues(family, proto, metricsDeleted).Set(float64(s.deleted))
+		for _, p := range s.protocols() {
+			setConntrackGCSize(family, s.mapName, p, metricsAlive, s.alive[p])
+			setConntrackGCSize(family, s.mapName, p, metricsDeleted, s.deleted[p])
+		}
 	} else {
 		status = "uncompleted"
 		scopedLog := s.logger.With(
